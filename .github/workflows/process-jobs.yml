@@ -1,0 +1,33 @@
+# Runs Ranger's due delayed jobs every 5 minutes.
+#
+# Vercel Hobby plans only allow daily cron jobs, so this workflow calls the
+# cron endpoint more often. It needs two repository settings:
+#   - variable RANGER_URL          e.g. https://ranger-mike-fixs-projects.vercel.app
+#   - secret   RANGER_CRON_SECRET  the CRON_SECRET set on the Vercel project
+# On a Vercel Pro plan you can delete this file and set the schedule in vercel.json
+# to "* * * * *" instead.
+name: Process delayed jobs
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: process-jobs
+  cancel-in-progress: false
+
+jobs:
+  process:
+    if: ${{ vars.RANGER_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call the cron endpoint
+        env:
+          RANGER_URL: ${{ vars.RANGER_URL }}
+          CRON_SECRET: ${{ secrets.RANGER_CRON_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 90 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$RANGER_URL/api/cron/process-jobs"

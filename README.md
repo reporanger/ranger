@@ -11,14 +11,14 @@
 
 Ranger is a [Probot](https://probot.github.io) app that runs on [Vercel](https://vercel.com):
 
-| Path                         | What it does                                                         |
-| ---------------------------- | -------------------------------------------------------------------- |
-| `public/`                    | Marketing site (reporanger.com)                                      |
-| `api/github/webhooks.js`     | GitHub App webhook endpoint                                          |
-| `api/cron/process-jobs.js`   | Runs due delayed jobs. Called every minute by Vercel Cron            |
-| `api/health.js` (`/health`)  | Configuration and health check                                       |
-| `api/feedback.js`            | Feedback form handler                                                |
-| `src/`                       | The app: event handlers, config, and the job queue                   |
+| Path                        | What it does                                                    |
+| --------------------------- | --------------------------------------------------------------- |
+| `public/`                   | Marketing site (reporanger.com)                                 |
+| `api/github/webhooks.js`    | GitHub App webhook endpoint                                     |
+| `api/cron/process-jobs.js`  | Runs due delayed jobs (Vercel Cron + scheduled GitHub workflow) |
+| `api/health.js` (`/health`) | Configuration and health check                                  |
+| `api/feedback.js`           | Feedback form handler                                           |
+| `src/`                      | The app: event handlers, config, and the job queue              |
 
 Delayed actions (auto-close, re-open, lock, delayed comments, "merge when passing" retries)
 are stored in Redis by `src/queue`, which replaces the old long-running bee-queue worker.
@@ -35,8 +35,11 @@ Webhooks schedule jobs. The cron endpoint, and each webhook after it responds, r
    `https://<your-domain>/api/github/webhooks`.
 5. Check `https://<your-domain>/health`. It returns `200` once everything is configured.
 
-> Cron jobs that run every minute need a Vercel Pro plan. On Hobby, change the schedule in
-> `vercel.json` to daily. Jobs will then also run whenever a webhook arrives.
+Due jobs run from three places: after every webhook, a daily Vercel Cron (the Hobby plan
+limit), and the `.github/workflows/process-jobs.yml` workflow every 5 minutes. For the
+workflow, set the repository variable `RANGER_URL` and the secret `RANGER_CRON_SECRET`
+(same value as `CRON_SECRET`). On Vercel Pro you can drop the workflow and set the
+`vercel.json` cron schedule to `* * * * *`.
 
 ## Contributing ✍️
 
