@@ -2,23 +2,54 @@
 
 > A sidekick for repository maintainers
 
-[![Netlify Status](https://api.netlify.com/api/v1/badges/2b0286e2-07fe-474c-9a7b-2d9b3c9c3e01/deploy-status)](https://app.netlify.com/sites/ranger/deploys)
-
 ## Usage
 
 1. **[Install the GitHub App](https://github.com/marketplace/ranger)**
 2. (Optional) Create `.github/ranger.yml` based on [our config template](https://reporanger.com/docs)
 
+## Architecture
+
+Ranger is a [Probot](https://probot.github.io) app that runs on [Vercel](https://vercel.com):
+
+| Path                         | What it does                                                         |
+| ---------------------------- | -------------------------------------------------------------------- |
+| `public/`                    | Marketing site (reporanger.com)                                      |
+| `api/github/webhooks.js`     | GitHub App webhook endpoint                                          |
+| `api/cron/process-jobs.js`   | Runs due delayed jobs. Called every minute by Vercel Cron            |
+| `api/health.js` (`/health`)  | Configuration and health check                                       |
+| `api/feedback.js`            | Feedback form handler                                                |
+| `src/`                       | The app: event handlers, config, and the job queue                   |
+
+Delayed actions (auto-close, re-open, lock, delayed comments, "merge when passing" retries)
+are stored in Redis by `src/queue`, which replaces the old long-running bee-queue worker.
+Webhooks schedule jobs. The cron endpoint, and each webhook after it responds, runs the ones that are due.
+
+## Deploying
+
+1. Import the repository into Vercel (no build step; Node.js 22).
+2. Add a Redis store from the Vercel Marketplace (e.g. Upstash for Redis) to the project. It
+   provides `REDIS_URL`.
+3. Set the environment variables listed in [`.env.example`](.env.example): at least `APP_ID`,
+   `PRIVATE_KEY`, `WEBHOOK_SECRET` and `CRON_SECRET`.
+4. In the GitHub App settings, set the **Webhook URL** to
+   `https://<your-domain>/api/github/webhooks`.
+5. Check `https://<your-domain>/health`. It returns `200` once everything is configured.
+
+> Cron jobs that run every minute need a Vercel Pro plan. On Hobby, change the schedule in
+> `vercel.json` to daily. Jobs will then also run whenever a webhook arrives.
+
 ## Contributing ✍️
 
 To get started:
 
-1. `yarn`
+1. `npm install`
 2. Create a `.env` file following `.env.example`
-3. [Download a private key](https://github.com/organizations/reporanger/settings/apps/issue-maintainer-dev) to the root of your directory
-4. Set `WEBHOOK_PROXY_URL` to the webhook URL in your `.env`
-5. `brew services start redis`
-6. `yarn dev`
+3. [Download a private key](https://github.com/organizations/reporanger/settings/apps/issue-maintainer-dev) and set `PRIVATE_KEY` (or place the `.pem` in the project root)
+4. Set `WEBHOOK_PROXY_URL` to a [smee.io](https://smee.io/new) channel
+5. Optionally run Redis locally and set `REDIS_URL` (`brew services start redis`)
+6. `npm run dev`
+
+Run the tests with `npm test`. Set `REDIS_TEST_URL` to also run the queue tests against Redis.
 
 ## Feedback
 

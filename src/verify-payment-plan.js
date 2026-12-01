@@ -1,9 +1,15 @@
-const r = require('rexrex')
-const { OPEN_SOURCE } = require('./constants')
+import r from 'rexrex'
 
-const ALLOW_LIST = new Set(process.env.BETA_USERS ? process.env.BETA_USERS.split(',') : [])
+import { OPEN_SOURCE } from './constants.js'
 
-module.exports = async function verifyPaymentPlan(robot, context) {
+const ALLOW_LIST = new Set(
+  (process.env.BETA_USERS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+)
+
+export default async function verifyPaymentPlan(app, context) {
   if (!context.payload.repository.private) {
     return true
   }
@@ -14,12 +20,11 @@ module.exports = async function verifyPaymentPlan(robot, context) {
   }
 
   try {
-    const github = await robot.auth()
+    const github = await app.auth()
 
-    const { data: account } = await getAssociatedAccount(
-      github,
-      context.payload.repository.owner.id
-    )
+    const { data: account } = await github.rest.apps.getSubscriptionPlanForAccount({
+      account_id: context.payload.repository.owner.id,
+    })
 
     if (!(account && account.marketplace_purchase)) {
       return false
@@ -37,7 +42,9 @@ module.exports = async function verifyPaymentPlan(robot, context) {
       return false
     }
 
-    const { data } = await context.octokit.apps.listRepos({ per_page: 100 })
+    const { data } = await context.octokit.rest.apps.listReposAccessibleToInstallation({
+      per_page: 100,
+    })
 
     const count = data.repositories.filter((r) => r.private).length
 
@@ -50,14 +57,10 @@ module.exports = async function verifyPaymentPlan(robot, context) {
     return count <= max
   } catch (error) {
     if (error.status !== 404) {
-      robot.log.error(error, context.repo())
+      app.log.error(error, context.repo())
     }
     return false
   }
-}
-
-function getAssociatedAccount(github, account_id) {
-  return github.apps.getSubscriptionPlanForAccount({ account_id })
 }
 
 const privateReposAllowedPattern = r.and(

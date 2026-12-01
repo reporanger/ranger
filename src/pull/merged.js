@@ -1,14 +1,14 @@
-const r = require('rexrex')
+import r from 'rexrex'
 
-const getConfig = require('../config')
-const { executeAction } = require('../util')
-const { DELETE_BRANCH, TAG } = require('../constants')
-const analytics = require('../analytics')
+import getConfig from '../config.js'
+import { executeAction } from '../util.js'
+import { DELETE_BRANCH, TAG } from '../constants.js'
+import analytics from '../analytics.js'
 
 const digit = r.capture(r.extra(r.matchers.NUMBER))
 const pattern = r.and(r.capture(r.repeat('v', 0, 1)), digit, '\\.', digit, '\\.', digit)
 
-module.exports.deleteBranch = () => async (context) => {
+export const deleteBranch = () => async (context) => {
   const thread = context.payload.pull_request
 
   if (thread.merged !== true) return
@@ -27,7 +27,7 @@ module.exports.deleteBranch = () => async (context) => {
 
       return executeAction(action, {
         [DELETE_BRANCH]: () => {
-          return context.octokit.git
+          return context.octokit.rest.git
             .deleteRef(context.repo({ ref: `heads/${thread.head.ref}` }))
             .catch((e) => {
               // TODO this is because GitHub has already deleted the reference
@@ -41,7 +41,7 @@ module.exports.deleteBranch = () => async (context) => {
   )
 }
 
-module.exports.createTag = () => async (context) => {
+export const createTag = () => async (context) => {
   const thread = context.payload.pull_request
 
   if (thread.merged !== true) return
@@ -65,7 +65,7 @@ module.exports.createTag = () => async (context) => {
     if (!isAutoPatch) return
   }
 
-  const { data } = await context.octokit.repos.listTags(context.repo())
+  const { data } = await context.octokit.rest.repos.listTags(context.repo())
 
   if (!data || !data[0]) return
 
@@ -95,7 +95,7 @@ module.exports.createTag = () => async (context) => {
 
   const sha = thread.merge_commit_sha
 
-  await context.octokit.git.createTag(
+  await context.octokit.rest.git.createTag(
     context.repo({
       tag,
       type: 'commit',
@@ -104,7 +104,7 @@ module.exports.createTag = () => async (context) => {
     })
   )
 
-  await context.octokit.git.createRef(
+  await context.octokit.rest.git.createRef(
     context.repo({
       ref: `refs/tags/${tag}`,
       sha,

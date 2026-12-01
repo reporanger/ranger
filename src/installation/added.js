@@ -1,5 +1,5 @@
-const { createLabel } = require('../api')
-const analytics = require('../analytics')
+import { createLabel } from '../api.js'
+import analytics from '../analytics.js'
 
 const LABELS_TO_CREATE = [
   {
@@ -24,8 +24,8 @@ const LABELS_TO_CREATE = [
   },
 ]
 
-module.exports = (robot) => async (context) => {
-  const github = await robot.auth(context.payload.installation.id)
+export default (app) => async (context) => {
+  const github = await app.auth(context.payload.installation.id)
 
   const repos = context.payload.repositories_added || context.payload.repositories
 
@@ -55,17 +55,11 @@ module.exports = (robot) => async (context) => {
             return
           }
 
-          try {
-            if (err.errors) {
-              if (err.errors.find((err) => err.code === 'already_exists')) {
-                return
-              }
-            }
-
-            throw err
-          } catch (e) {
-            robot.log.error(err)
+          if (err.errors && err.errors.find((e) => e.code === 'already_exists')) {
+            return
           }
+
+          app.log.error(err)
         })
       })
     )

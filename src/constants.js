@@ -1,22 +1,25 @@
-exports.APP_USER_ID = process.env.NODE_ENV === 'production' ? 39074581 : 38635471
+const isProduction = process.env.NODE_ENV === 'production'
 
-exports.PULL_REQUEST_MERGE_DELAY = process.env.NODE_ENV === 'production' ? 7 * 1000 : 0
+// The GitHub user id of the Ranger bot account (production vs. development app).
+export const APP_USER_ID = Number(process.env.APP_USER_ID) || (isProduction ? 39074581 : 38635471)
 
-exports.CLOSE = 'close'
-exports.MERGE = 'merge'
-exports.COMMENT = 'comment'
-exports.LABEL = 'label'
-exports.DELETE_BRANCH = 'delete_branch'
-exports.TAG = 'tag'
-exports.DELETE_COMMENT = 'delete_comment'
-exports.LOCK = 'lock'
-exports.OPEN = 'open'
+export const PULL_REQUEST_MERGE_DELAY = isProduction ? 7 * 1000 : 0
+
+export const CLOSE = 'close'
+export const MERGE = 'merge'
+export const COMMENT = 'comment'
+export const LABEL = 'label'
+export const DELETE_BRANCH = 'delete_branch'
+export const TAG = 'tag'
+export const DELETE_COMMENT = 'delete_comment'
+export const LOCK = 'lock'
+export const OPEN = 'open'
 
 // https://docs.github.com/en/graphql/reference/enums#commentauthorassociation
-exports.MAINTAINERS = ['COLLABORATOR', 'MEMBER', 'OWNER']
+export const MAINTAINERS = ['COLLABORATOR', 'MEMBER', 'OWNER']
 
 // https://docs.github.com/en/graphql/reference/enums#mergestatestatus
-exports.STATUS = {
+export const STATUS = {
   BEHIND: 'behind', // sometimes good to merge, depending on repo config
   BLOCKED: 'blocked', // cannot merge
   CLEAN: 'clean', // good to go 👍
@@ -28,7 +31,7 @@ exports.STATUS = {
 }
 
 // https://docs.github.com/en/graphql/reference/enums#statusstate
-exports.STATE = {
+export const STATE = {
   SUCCESS: 'success',
   PENDING: 'pending',
   FAILURE: 'failure',
@@ -37,16 +40,16 @@ exports.STATE = {
 }
 
 // https://docs.github.com/en/graphql/reference/enums#checkconclusionstate
-exports.CONCLUSION = {
-  ACTION_REQUIRED: 'action_required', // The check suite or run requires action.
-  CANCELLED: 'cancelled', // The check suite or run has been cancelled.
-  FAILURE: 'failure', // The check suite or run has failed.
-  NEUTRAL: 'neutral', // The check suite or run was neutral.
-  SKIPPED: 'skipped', // The check suite or run was skipped.
-  STALE: 'stale', // The check suite or run was marked stale by GitHub. Only GitHub can use this conclusion.
-  SUCCESS: 'success', // The check suite or run has succeeded.
-  TIMED_OUT: 'timed_out', // The check suite or run has timed out.
+export const CONCLUSION = {
+  ACTION_REQUIRED: 'action_required',
+  CANCELLED: 'cancelled',
+  FAILURE: 'failure',
+  NEUTRAL: 'neutral',
+  SKIPPED: 'skipped',
+  STALE: 'stale',
+  SUCCESS: 'success',
+  TIMED_OUT: 'timed_out',
 }
 
 // Payment Plans
-exports.OPEN_SOURCE = 1
+export const OPEN_SOURCE = 1

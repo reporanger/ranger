@@ -1,46 +1,48 @@
-const ms = require('ms')
+import ms from 'ms'
 
-const { CLOSE, MERGE, LOCK } = require('../constants')
-const { executeAction, getId } = require('../util')
-const getConfig = require('../config')
-const analytics = require('../analytics')
+import { CLOSE, MERGE, LOCK } from '../constants.js'
+import { executeAction, getId } from '../util.js'
+import getConfig from '../config.js'
+import analytics from '../analytics.js'
 
-module.exports = (queue) => async (context) => {
-  queue.removeJob(getId(context, { action: CLOSE }))
-  queue.removeJob(getId(context, { action: MERGE }))
-  queue.removeJob(getId(context, { action: LOCK }))
+export default (queue) => async (context) => {
+  await Promise.all([
+    queue.removeJob(getId(context, { action: CLOSE })),
+    queue.removeJob(getId(context, { action: MERGE })),
+    queue.removeJob(getId(context, { action: LOCK })),
+  ])
 
   const config = await getConfig(context)
+
+  if (!Array.isArray(config.closes)) return
 
   await Promise.allSettled(
     config.closes.map(async ({ action, delay = '30 days' } = {}) => {
       return executeAction(action, {
-        [LOCK]: () => {
-          return queue
+        [LOCK]: async () => {
+          const job = await queue
             .createJob(
               context.issue({ installation_id: context.payload.installation.id, action: LOCK })
             )
             .setId(getId(context, { action: LOCK }))
-            .delayUntil(Date.now() + ms(delay))
+            .delayUntil(Date.now() + ms(String(delay)))
             .save()
-            .then((job) => {
-              analytics.track(() => ({
-                userId: context.payload.installation.id,
-                event: `Lock job created`,
-                properties: {
-                  ...job.data,
-                  id: job.id,
-                },
-              }))
-              return job
-            })
+
+          analytics.track(() => ({
+            userId: context.payload.installation.id,
+            event: `Lock job created`,
+            properties: { ...job.data, id: job.id },
+          }))
+          return job
         },
       })
     })
   )
 }
 
-module.exports.process = (robot) => async ({ data }) => {
-  const github = await robot.auth(data.installation_id)
-  return github.issues.lock(data)
-}
+export const process =
+  (app) =>
+  async ({ data: { installation_id, owner, repo, issue_number, number } }) => {
+    const github = await app.auth(installation_id)
+    return github.rest.issues.lock({ owner, repo, issue_number: issue_number || number })
+  }

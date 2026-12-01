@@ -1,13 +1,13 @@
-const Filter = require('bad-words')
+import { Filter } from 'bad-words'
 
-const { MAINTAINERS, LABEL, DELETE_COMMENT } = require('../constants')
-const { executeAction, testPattern } = require('../util')
-const getConfig = require('../config')
-const { addLabels } = require('../api')
+import { MAINTAINERS, LABEL, DELETE_COMMENT } from '../constants.js'
+import { executeAction, testPattern } from '../util.js'
+import getConfig from '../config.js'
+import { addLabels } from '../api.js'
 
 const filter = new Filter()
 
-module.exports = () => async (context) => {
+export default () => async (context) => {
   const config = await getConfig(context)
 
   const { author_association, body, id: comment_id } = context.payload.comment
@@ -31,7 +31,8 @@ module.exports = () => async (context) => {
 
           return addLabels(context.octokit, context.issue({ labels }))
         },
-        [DELETE_COMMENT]: () => context.octokit.issues.deleteComment(context.repo({ comment_id })),
+        [DELETE_COMMENT]: () =>
+          context.octokit.rest.issues.deleteComment(context.repo({ comment_id })),
       })
     })
   )

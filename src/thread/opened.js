@@ -1,8 +1,8 @@
 /*
  * context.issue() is used for both issues and PRs
  */
-const getConfig = require('../config')
-const { addLabels } = require('../api')
+import getConfig from '../config.js'
+import { addLabels } from '../api.js'
 
 async function checkIfSponsor(context, after) {
   const thread = context.payload.pull_request || context.payload.issue
@@ -48,7 +48,7 @@ async function checkIfSponsor(context, after) {
   return false
 }
 
-module.exports = () => async (context) => {
+export default () => async (context) => {
   const config = await getConfig(context)
 
   // if (!Array.isArray(config.sponsor_labels)) {
@@ -56,6 +56,9 @@ module.exports = () => async (context) => {
   // }
 
   if (await checkIfSponsor(context)) {
-    addLabels(context.octokit, context.issue({ labels: config.sponsor_labels || ['sponsor'] }))
+    await addLabels(
+      context.octokit,
+      context.issue({ labels: config.sponsor_labels || ['sponsor'] })
+    )
   }
 }

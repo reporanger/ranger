@@ -1,11 +1,6 @@
-const ms = require('ms')
+import ms from 'ms'
 
-exports.getLabelConfig = getLabelConfig
-exports.timeToNumber = timeToNumber
-exports.labelToAction = labelToAction
-exports.labelsByAction = labelsByAction
-
-function getLabelConfig(config, labelName, defaultKey = 'close') {
+export function getLabelConfig(config, labelName, defaultKey = 'close') {
   if (typeof config.labels[labelName] === 'object') {
     return config.labels[labelName]
   }
@@ -17,14 +12,14 @@ function getLabelConfig(config, labelName, defaultKey = 'close') {
   return {}
 }
 
-function timeToNumber(time, whenNull = 0) {
+export function timeToNumber(time, whenNull = 0) {
   if (time == null) {
     return whenNull
   }
   return isNaN(time) ? ms(time.trim()) : Number(time)
 }
 
-function labelToAction(config, label) {
+export function labelToAction(config, label) {
   if (typeof config.labels !== 'object') return null
   if (!config.labels[label.name]) return null
 
@@ -36,7 +31,7 @@ function labelToAction(config, label) {
   return action && action.trim().toLowerCase()
 }
 
-function labelsByAction(config, actionName) {
+export function labelsByAction(config, actionName) {
   return (label) => {
     const action = labelToAction(config, label)
     return action && action === actionName

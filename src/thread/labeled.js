@@ -1,16 +1,16 @@
 /*
  * context.issue() is used for both issues and PRs
  */
-const ms = require('ms')
+import ms from 'ms'
 
-const { getId, executeAction } = require('../util')
-const getConfig = require('../config')
-const { COMMENT, CLOSE, OPEN } = require('../constants')
-const { timeToNumber, getLabelConfig, labelToAction, labelsByAction } = require('./util')
-const analytics = require('../analytics')
-const { closeIssue } = require('../api')
+import { getId, executeAction } from '../util.js'
+import getConfig from '../config.js'
+import { COMMENT, CLOSE, OPEN } from '../constants.js'
+import { timeToNumber, getLabelConfig, labelToAction, labelsByAction } from './util.js'
+import analytics from '../analytics.js'
+import { closeIssue } from '../api.js'
 
-module.exports = (queue) => async (context) => {
+export default (queue) => async (context) => {
   const thread = context.payload.pull_request || context.payload.issue
 
   const config = await getConfig(context)
@@ -25,6 +25,15 @@ module.exports = (queue) => async (context) => {
       }
     })
   )
+
+  function trackJob(event, job) {
+    analytics.track(() => ({
+      userId: context.payload.installation.id,
+      event,
+      properties: { ...job.data, id: job.id },
+    }))
+    return job
+  }
 
   return Promise.allSettled(
     thread.labels.map((label) => {
@@ -51,34 +60,19 @@ module.exports = (queue) => async (context) => {
         if (!jobExists) {
           const body = getCommentBody(comment)
           if (body) {
-            await context.octokit.issues.createComment(context.issue({ body }))
+            await context.octokit.rest.issues.createComment(context.issue({ body }))
           }
         }
 
         const time = timeToNumber(delay, -1)
 
         if (time >= 0) {
-          return queue
-            .createJob(
-              context.issue({
-                installation_id: context.payload.installation.id,
-                action,
-              })
-            )
+          const job = await queue
+            .createJob(context.issue({ installation_id: context.payload.installation.id, action }))
             .setId(ID)
             .delayUntil(Date.now() + time)
             .save()
-            .then((job) => {
-              analytics.track(() => ({
-                userId: context.payload.installation.id,
-                event: `${action} job created`,
-                properties: {
-                  ...job.data,
-                  id: job.id,
-                },
-              }))
-              return job
-            })
+          return trackJob(`${action} job created`, job)
         }
       }
 
@@ -98,7 +92,7 @@ module.exports = (queue) => async (context) => {
           if (!jobExists) {
             const body = getCommentBody(message)
             if (body) {
-              return queue
+              const job = await queue
                 .createJob(
                   context.issue({
                     installation_id: context.payload.installation.id,
@@ -109,17 +103,7 @@ module.exports = (queue) => async (context) => {
                 .setId(ID)
                 .delayUntil(Date.now() + time)
                 .save()
-                .then((job) => {
-                  analytics.track(() => ({
-                    userId: context.payload.installation.id,
-                    event: `Comment job created`,
-                    properties: {
-                      ...job.data,
-                      id: job.id,
-                    },
-                  }))
-                  return job
-                })
+              return trackJob(`Comment job created`, job)
             }
           }
         },
@@ -128,28 +112,27 @@ module.exports = (queue) => async (context) => {
   )
 }
 
-module.exports.process = (robot) => async ({ data /* id */ }) => {
-  const github = await robot.auth(data.installation_id)
+export const process =
+  (app) =>
+  async ({ data }) => {
+    const github = await app.auth(data.installation_id)
+    const { owner, repo, body } = data
+    // TODO change this to just use number
+    const issue_number = data.issue_number || data.number
 
-  switch (data.action) {
-    case COMMENT: {
-      return github.issues.createComment({
-        ...data,
-        number: undefined,
-        // TODO change this to just use number
-        issue_number: data.issue_number || data.number,
-      })
-    }
-    case OPEN:
-    case CLOSE:
-    default: {
-      return closeIssue(github, {
-        ...data,
-        number: undefined,
-        // TODO change this to just use number
-        issue_number: data.issue_number || data.number,
-        state: data.action === OPEN ? 'open' : 'closed',
-      })
+    switch (data.action) {
+      case COMMENT: {
+        return github.rest.issues.createComment({ owner, repo, issue_number, body })
+      }
+      case OPEN:
+      case CLOSE:
+      default: {
+        return closeIssue(github, {
+          owner,
+          repo,
+          issue_number,
+          state: data.action === OPEN ? 'open' : 'closed',
+        })
+      }
     }
   }
-}

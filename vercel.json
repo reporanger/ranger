@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "cleanUrls": true,
+  "crons": [{ "path": "/api/cron/process-jobs", "schedule": "* * * * *" }],
+  "functions": {
+    "api/**/*.js": { "maxDuration": 60 }
+  },
+  "rewrites": [{ "source": "/health", "destination": "/api/health" }],
+  "redirects": [
+    {
+      "source": "/docs",
+      "destination": "https://mfix22.notion.site/Documentation-8d7627bb1f3c42b7b1820e8d6f157a57",
+      "permanent": true
+    }
+  ]
+}

@@ -1,104 +1,29 @@
-const nock = require('nock')
-const { Probot, ProbotOctokit } = require('probot')
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest'
+import yaml from 'js-yaml'
+import ms from 'ms'
+import { Probot } from 'probot'
 
-const ranger = require('..')
+import ranger from '../src/app.js'
+import analytics from '../src/analytics.js'
+import { MemoryQueue } from '../src/queue/index.js'
+import { MAINTAINERS, CONCLUSION, STATE } from '../src/constants.js'
 
-const payload = require('./fixtures/labeled')
-const commentPayload = require('./fixtures/comment')
-const addedPayload = require('./fixtures/added')
-const installedPayload = require('./fixtures/installed')
-const synchronizedPayload = require('./fixtures/synchronized')
-const mergedPayload = require('./fixtures/merged')
+import payload from './fixtures/labeled.cjs'
+import commentPayload from './fixtures/comment.cjs'
+import addedPayload from './fixtures/added.cjs'
+import installedPayload from './fixtures/installed.cjs'
+import synchronizedPayload from './fixtures/synchronized.cjs'
+import mergedPayload from './fixtures/merged.cjs'
 
-const { MAINTAINERS, CONCLUSION, STATE } = require('../src/constants')
+const sleep = (delay = 0) => new Promise((resolve) => setTimeout(resolve, delay))
 
-const wait = (delay = 0) => new Promise((resolve) => setTimeout(resolve, delay))
-
-class MockJob {
-  constructor(data, queue) {
-    this.queue = queue
-    this.id = Math.random().toString(36).slice(2)
-    this.data = data
-    this.save = jest.fn(() => {
-      let fn
-      fn = async (data) => {
-        try {
-          await this.queue.processor(data)
-        } catch (e) {
-          if (e.message !== 'Retry job') {
-            console.error(e)
-          }
-          if (this.retriesLeft && --this.retriesLeft >= 0) {
-            await fn(this)
-            // setTimeout(fn, this.retryDelay, this)
-          }
-        }
-      }
-      this.to = setTimeout(fn, Math.min(this.delay - Date.now(), 2147483647), this)
-      return Promise.resolve(this)
-    })
-    this.setId = jest.fn((id) => {
-      delete this.queue.jobs[this.id]
-      this.id = id
-      this.queue.jobs[this.id] = this
-      return this
-    })
-    this.delayUntil = jest.fn((delay) => {
-      this.delay = delay
-      return this
-    })
-    this.retries = jest.fn((/* retriesLeft */) => {
-      // only retry once in tests
-      this.retriesLeft = 1
-      return this
-    })
-    this.backoff = jest.fn((retryFormat, retryDelay) => {
-      this.retryFormat = retryFormat
-      this.retryDelay = retryDelay
-      return this
-    })
-  }
+// Equivalent of the Vercel cron tick: wait, then run every job that is due.
+const wait = async (delay = 0) => {
+  await sleep(delay)
+  await queue.processDue()
 }
 
-jest.mock(
-  'bee-queue',
-  () =>
-    class MockQueue {
-      constructor(name) {
-        this.name = name
-        this.jobs = {}
-        this.process = jest.fn((fn) => {
-          this.processor = fn
-        })
-        this.on = jest.fn()
-        this.getJob = jest.fn((id) => {
-          return this.jobs[id]
-        })
-        this.createJob = jest.fn((data) => {
-          const job = new MockJob(data, this)
-          this.jobs[job.id] = job
-          return job
-        })
-        this.removeJob = jest.fn((id) => {
-          delete this.jobs[id]
-          return id
-        })
-      }
-    }
-)
-
-jest.mock(
-  'analytics-node',
-  () =>
-    class {
-      constructor() {
-        this.track = jest.fn()
-        this.identify = jest.fn()
-      }
-    }
-)
-
-const config = require('js-yaml').safeLoad(`
+const config = yaml.load(`
 labels:
   duplicate:
     action: close
@@ -179,58 +104,53 @@ let robot
 let app
 let github
 let queue
+
+/**
+ * A stand-in for ProbotOctokit: Probot instantiates it, then calls `auth()` to get
+ * event/installation scoped clients, which all resolve to the same mock.
+ */
+function mockOctokitClass(instance) {
+  return class MockOctokit {
+    static defaults() {
+      return MockOctokit
+    }
+    constructor() {
+      return instance
+    }
+  }
+}
+
 beforeEach(async () => {
-  nock.disableNetConnect()
-
-  robot = new Probot({
-    id: 1,
-    githubToken: 'test',
-    // Disable throttling & retrying requests for easier testing
-    Octokit: ProbotOctokit.defaults({
-      retry: { enabled: false },
-      throttle: { enabled: false },
-    }),
-  })
-
-  // TODO override ProbotOctokit.defaults to return this
   github = {
     config: {
-      get: jest.fn(() => ({ config })),
+      get: vi.fn(async () => ({ config, files: [] })),
     },
     issues: {
-      createComment: jest.fn(),
-      createLabel: jest.fn().mockResolvedValue(),
-      addLabels: jest.fn().mockResolvedValue(),
-      update: jest.fn((_, data) => Promise.resolve({ data })),
-      deleteComment: jest.fn(),
-      lock: jest.fn(),
+      createComment: vi.fn(),
+      createLabel: vi.fn().mockResolvedValue(),
+      addLabels: vi.fn().mockResolvedValue(),
+      update: vi.fn((data) => Promise.resolve({ data })),
+      deleteComment: vi.fn(),
+      lock: vi.fn(),
     },
     pulls: {
-      get: jest.fn().mockResolvedValue({
+      get: vi.fn().mockResolvedValue({
         data: {
           mergeable: true,
           mergeable_state: 'clean',
           head: { sha: 0, repo: { name: 'test-issue-bot', owner: { login: 'reporanger' } } },
         },
       }),
-      merge: jest.fn(),
-      updateBranch: jest.fn().mockResolvedValue({ data: {} }),
+      merge: vi.fn(),
+      updateBranch: vi.fn().mockResolvedValue({ data: {} }),
     },
     repos: {
-      getCommit: jest
-        .fn()
-        .mockResolvedValue({ data: { commit: { message: 'merge when passing' } } }),
-      listTags: jest.fn().mockResolvedValue({
-        data: [
-          {
-            name: '0.0.1',
-          },
-        ],
-      }),
-      getCombinedStatusForRef: jest
+      getCommit: vi.fn().mockResolvedValue({ data: { commit: { message: 'merge when passing' } } }),
+      listTags: vi.fn().mockResolvedValue({ data: [{ name: '0.0.1' }] }),
+      getCombinedStatusForRef: vi
         .fn()
         .mockResolvedValue({ data: { state: STATE.SUCCESS, statuses: [] } }),
-      getBranch: jest.fn().mockResolvedValue({
+      getBranch: vi.fn().mockResolvedValue({
         data: {
           protected: true,
           protection: {
@@ -243,27 +163,25 @@ beforeEach(async () => {
       }),
     },
     apps: {
-      listRepos: jest.fn().mockResolvedValue({
+      listReposAccessibleToInstallation: vi.fn().mockResolvedValue({
         data: {
           total_count: 5,
-          repositories: Array(5).fill({
-            private: true,
-          }),
+          repositories: Array(5).fill({ private: true }),
         },
       }),
     },
     git: {
-      deleteRef: jest.fn().mockResolvedValue(),
-      createRef: jest.fn().mockResolvedValue(),
-      createTag: jest.fn().mockResolvedValue(),
+      deleteRef: vi.fn().mockResolvedValue(),
+      createRef: vi.fn().mockResolvedValue(),
+      createTag: vi.fn().mockResolvedValue(),
     },
     checks: {
-      listSuitesForRef: jest.fn().mockResolvedValue({ data: { total_count: 0, check_suites: [] } }),
+      listSuitesForRef: vi.fn().mockResolvedValue({ data: { total_count: 0, check_suites: [] } }),
     },
     users: {
-      getByUsername: jest.fn().mockResolvedValue({ data: { email: 'test@test.com' } }),
+      getByUsername: vi.fn().mockResolvedValue({ data: { email: 'test@test.com' } }),
     },
-    graphql: jest.fn((query, data) => {
+    graphql: vi.fn((query, data) => {
       const secondPage = data.after
       return {
         user: {
@@ -282,21 +200,37 @@ beforeEach(async () => {
       }
     }),
     auth: () => Promise.resolve(github),
+    hook: { before: () => {} },
   }
+  // Probot 14 uses `octokit.rest.*`
+  github.rest = github
 
-  robot.state.octokit = github
+  robot = new Probot({
+    githubToken: 'test',
+    logLevel: 'fatal',
+    Octokit: mockOctokitClass(github),
+  })
 
-  app = robot.load(ranger)
-  queue = app.queue
+  queue = new MemoryQueue()
+  vi.spyOn(queue, 'createJob')
+  vi.spyOn(queue, 'removeJob')
+  vi.spyOn(queue, 'getJob')
 
-  jest.spyOn(app.analytics, 'identify')
-  jest.spyOn(app.analytics, 'track')
+  await robot.load(ranger, { queue, addHandler: () => {} })
+  app = robot
+
+  analytics.dev = false
+  vi.spyOn(analytics, 'identify')
+  vi.spyOn(analytics, 'track')
 })
 
 afterEach(() => {
-  nock.cleanAll()
-  nock.enableNetConnect()
+  vi.restoreAllMocks()
+  analytics.dev = true
 })
+
+// The job a handler created, as returned by the queue's builder.
+const createdJob = (i = 0) => queue.createJob.mock.results[i].value
 
 describe.each(['issue', 'pull_request'])('%s', (threadType) => {
   const name = threadType === 'pull_request' ? threadType : 'issues'
@@ -326,9 +260,8 @@ describe.each(['issue', 'pull_request'])('%s', (threadType) => {
 
   test('Will comment for each actionable label', async () => {
     await robot.receive(payload({ name, threadType, labels: ['comment', 'comment2'] }))
-    await wait()
 
-    // second event should be skipped
+    // second event should be skipped while the comment jobs are pending
     await robot.receive(payload({ name, threadType, labels: ['comment', 'comment2'] }))
     await wait()
 
@@ -359,9 +292,6 @@ describe.each(['issue', 'pull_request'])('%s', (threadType) => {
       labels: ['sponsor'],
       owner: 'reporanger',
       repo: 'test-issue-bot',
-      mediaType: {
-        previews: ['symmetra'],
-      },
     })
   })
 })
@@ -385,8 +315,8 @@ describe('issue', () => {
       action: 'close',
     }
     expect(queue.createJob).toHaveBeenCalledWith(data)
-    expect(queue.jobs[Object.keys(queue.jobs)[0]].id).toBe('reporanger:test-issue-bot:7:close')
-    expect(queue.jobs[Object.keys(queue.jobs)[0]].data).toEqual(data)
+    expect(createdJob().id).toBe('reporanger:test-issue-bot:7:close')
+    expect(createdJob().data).toEqual(data)
   })
 
   test('Will remove the job if an issue is closed', async () => {
@@ -406,7 +336,7 @@ describe('issue', () => {
   })
 
   test('Labels with `false` comment config should not send comment', async () => {
-    await await robot.receive(payload({ labels: ['wontfix'], number: 11 }))
+    await robot.receive(payload({ labels: ['wontfix'], number: 11 }))
 
     expect(github.issues.createComment).not.toHaveBeenCalled()
     expect(queue.createJob).toHaveBeenCalled()
@@ -422,18 +352,19 @@ describe('issue', () => {
     expect(github.issues.createComment).toHaveBeenCalledTimes(1)
 
     await wait(20)
-    expect(github.issues.update).toHaveBeenCalledTimes(2)
+    // The second event doesn't replace (or duplicate) the pending close job
+    expect(github.issues.update).toHaveBeenCalledTimes(1)
   })
 
   test('Using negative numbers for delay should not create a job', async () => {
-    await await robot.receive(payload({ labels: ['none', '-1'], number: 11 }))
+    await robot.receive(payload({ labels: ['none', '-1'], number: 11 }))
 
     expect(github.issues.createComment).toHaveBeenCalled()
     expect(queue.createJob).not.toHaveBeenCalled()
   })
 
   test('Open action should re-open thread', async () => {
-    await await robot.receive(payload({ labels: ['snooze'], number: 11 }))
+    await robot.receive(payload({ labels: ['snooze'], number: 11 }))
 
     expect(queue.createJob).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -472,8 +403,8 @@ describe('pull_request', () => {
     }
 
     expect(queue.createJob).toHaveBeenCalledWith(data)
-    expect(queue.jobs[Object.keys(queue.jobs)[0]].id).toBe('reporanger:test-issue-bot:7:merge')
-    expect(queue.jobs[Object.keys(queue.jobs)[0]].data).toEqual(data)
+    expect(createdJob().id).toBe('reporanger:test-issue-bot:7:merge')
+    expect(createdJob().data).toEqual(data)
 
     await wait(2)
 
@@ -521,7 +452,6 @@ describe('pull_request', () => {
       owner: 'reporanger',
       pull_number: 98,
       repo: 'test-issue-bot',
-      headers: { accept: 'application/vnd.github.lydian-preview+json' },
     })
   })
 
@@ -601,9 +531,19 @@ describe('pull_request', () => {
 
     await wait(10)
 
-    expect(queue.jobs['reporanger:test-issue-bot:97:merge'].retryFormat).toBe('fixed')
+    // First attempt is blocked: the job is rescheduled a minute out instead of failing
+    const retried = await queue.getJob('reporanger:test-issue-bot:97:merge')
+    expect(retried.backoff).toEqual({ strategy: 'fixed', delay: ms('1m') })
+    expect(retried.retriesLeft).toBe(ms('3h') / ms('1m') - 1)
+    expect(retried.runAt).toBeGreaterThan(Date.now() + ms('50s'))
+    expect(github.pulls.get).toHaveBeenCalledTimes(1)
+    expect(github.pulls.merge).not.toHaveBeenCalled()
+
+    // A cron tick a minute later retries it
+    await queue.processDue({ now: () => Date.now() + ms('61s') })
 
     expect(github.pulls.get).toHaveBeenCalledTimes(2)
+    expect(await queue.getJob('reporanger:test-issue-bot:97:merge')).toBeNull()
 
     expect(github.pulls.merge).toHaveBeenCalledWith({
       pull_number: 97,
@@ -678,7 +618,12 @@ describe('pull_request', () => {
       },
     })
 
-    queue.jobs['reporanger:test-issue-bot:99:merge'] = true
+    await new MemoryQueue().createJob
+      .call(queue, { action: 'merge' })
+      .setId('reporanger:test-issue-bot:99:merge')
+      .delayUntil(Date.now() + ms('1h'))
+      .save()
+    queue.createJob.mockClear()
 
     await robot.receive(
       payload({
@@ -756,9 +701,6 @@ describe('pull_request', () => {
         labels: ['merge when passing'],
         owner: 'ranger',
         repo: 'ranger-test',
-        mediaType: {
-          previews: ['symmetra'],
-        },
       })
     }
   )
@@ -769,9 +711,6 @@ describe('pull_request', () => {
       repo: 'ranger-test',
       issue_number: 4,
       labels: ['author'],
-      mediaType: {
-        previews: ['symmetra'],
-      },
     }
 
     await robot.receive(synchronizedPayload({ action: 'synchronize' }))
@@ -850,9 +789,6 @@ describe('comment', () => {
           labels: ['duplicate'],
           owner: 'reporanger',
           repo: 'test-issue-bot',
-          mediaType: {
-            previews: ['symmetra'],
-          },
         })
       }
     )
@@ -891,8 +827,6 @@ describe('closes', () => {
     await wait()
 
     expect(github.issues.lock).toHaveBeenCalledWith({
-      action: 'lock',
-      installation_id: 135737,
       issue_number: 9,
       owner: 'reporanger',
       repo: 'test-issue-bot',
@@ -938,16 +872,13 @@ describe('installation', () => {
           owner: 'ranger',
           repo,
           ...l,
-          mediaType: {
-            previews: ['symmetra'],
-          },
         })
       })
     })
   })
 
   test('Will only throw on createLabel if error is not of type "already_exists"', async () => {
-    app.log.error = jest.fn()
+    app.log.error = vi.fn()
     github.issues.createLabel.mockRejectedValueOnce({
       message: 'Repo alread exists', // <--- this is not a real error message
       errors: [{ code: 'already_exists' }],
@@ -970,7 +901,7 @@ describe('installation', () => {
 
 describe('billing', () => {
   beforeEach(() => {
-    app.log.error = jest.fn()
+    app.log.error = vi.fn()
   })
 
   test.each([
@@ -997,7 +928,7 @@ describe('billing', () => {
   ])('Will schedule job is private billing is correct: %#', async (data) => {
     github.apps.getSubscriptionPlanForAccount = () => ({ data })
 
-    await await await robot.receive(payload({ isPrivate: true }))
+    await robot.receive(payload({ isPrivate: true }))
     expect(queue.createJob).toHaveBeenCalledWith({
       issue_number: 7,
       owner: 'reporanger',
@@ -1058,9 +989,13 @@ describe('billing', () => {
 
 describe('analytics', () => {
   test.each([
-    (repos) => addedPayload({ repositories_added: repos }),
-    (repos) => installedPayload({ repositories: repos }),
-  ])('Will track installations', async (createPayload) => {
+    [
+      'installation_repositories.added',
+      (repos) => addedPayload({ repositories_added: repos }),
+      false,
+    ],
+    ['installation.created', (repos) => installedPayload({ repositories: repos }), true],
+  ])('Will track installations: %s', async (_, createPayload, identifies) => {
     const repos = [
       { name: 'ranger/test-0', private: true },
       { name: 'ranger/test-1', private: false },
@@ -1068,7 +1003,8 @@ describe('analytics', () => {
 
     await robot.receive(createPayload(repos))
 
-    expect(app.analytics.identify).toHaveBeenCalledWith({
+    const identify = expect(analytics.identify)
+    ;(identifies ? identify : identify.not).toHaveBeenCalledWith({
       userId: 42,
       traits: {
         name: 'ranger',
@@ -1077,7 +1013,7 @@ describe('analytics', () => {
         email: 'test@test.com',
       },
     })
-    expect(app.analytics.track).toHaveBeenCalledWith({
+    expect(analytics.track).toHaveBeenCalledWith({
       userId: 42,
       event: 'Repos added',
       properties: {

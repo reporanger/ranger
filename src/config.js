@@ -1,12 +1,12 @@
-const ms = require('ms')
+import ms from 'ms'
 
-const { CLOSE, MERGE } = require('./constants')
+import { CLOSE, MERGE } from './constants.js'
 
 const TIME = process.env.NODE_ENV === 'production' ? '7 days' : '10s'
 
-const CONFIG_FILE = 'ranger.yml'
+export const CONFIG_FILE = 'ranger.yml'
 
-const defaultConfig = {
+export const defaultConfig = {
   default: {
     [CLOSE]: {
       comment: '⚠️ This has been marked to be closed in $DELAY.',
@@ -26,18 +26,14 @@ const defaultConfig = {
   closes: [],
 }
 
-exports.CONFIG_FILE = CONFIG_FILE
-
-// const mergeOptions = { arrayMerge: (destinationArray, sourceArray /* options */) => sourceArray }
-
-module.exports = async (context) => {
+export default async function getConfig(context) {
   try {
-    return await context.config(CONFIG_FILE, defaultConfig /* mergeOptions */)
+    return await context.config(CONFIG_FILE, defaultConfig)
   } catch (err) {
     const repo = context.repo()
 
     if (err.name === 'YAMLException') {
-      const { data: branch } = await context.octokit.repos.getBranch({
+      const { data: branch } = await context.octokit.rest.repos.getBranch({
         ...repo,
         branch: context.payload.repository.default_branch,
       })
@@ -49,20 +45,14 @@ ${err.message}
 \`\`\`
 `
 
-      const { data: comments } = await context.octokit.repos.listCommentsForCommit({
+      const { data: comments } = await context.octokit.rest.repos.listCommentsForCommit({
         ...repo,
         commit_sha,
       })
 
       if (!comments.find((c) => c.body === body)) {
-        await context.octokit.repos.createCommitComment(
-          context.repo({
-            commit_sha,
-            body,
-            path: '.github/ranger.yml',
-            // position: err.mark.position,
-            // line: err.mark.line
-          })
+        await context.octokit.rest.repos.createCommitComment(
+          context.repo({ commit_sha, body, path: '.github/ranger.yml' })
         )
       }
     }
@@ -70,5 +60,3 @@ ${err.message}
     throw err
   }
 }
-
-// console.log(require('js-yaml').safeDump(defaultConfig))

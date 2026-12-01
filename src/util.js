@@ -1,12 +1,12 @@
-const r = require('rexrex')
+import r from 'rexrex'
 
 // We might need different ids for different jobs in the future but this works for now
-module.exports.getId = function getId(context, options) {
+export function getId(context, options) {
   const { owner, repo, issue_number, action } = context.issue(options)
   return `${owner}:${repo}:${issue_number}${action ? `:${action}` : ''}`
 }
 
-module.exports.executeAction = function executeAction(action, map) {
+export function executeAction(action, map) {
   if (typeof action !== 'string') return
 
   const handler = map[action.trim().toLowerCase()]
@@ -29,6 +29,6 @@ function parseRegex(string) {
   return r.regex(MATCHES_NOTHING)
 }
 
-module.exports.testPattern = function testPattern(pattern, string) {
+export function testPattern(pattern, string) {
   return string.includes(pattern) || parseRegex(pattern).test(string)
 }

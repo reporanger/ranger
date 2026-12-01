@@ -1,9 +1,9 @@
-const { LABEL, MAINTAINERS } = require('../constants')
-const getConfig = require('../config')
-const { executeAction, testPattern } = require('../util')
-const { addLabels } = require('../api')
+import { LABEL, MAINTAINERS } from '../constants.js'
+import getConfig from '../config.js'
+import { executeAction, testPattern } from '../util.js'
+import { addLabels } from '../api.js'
 
-module.exports = () => async (context) => {
+export default () => async (context) => {
   const config = await getConfig(context)
 
   const {
@@ -18,7 +18,7 @@ module.exports = () => async (context) => {
     data: {
       commit: { message: body },
     },
-  } = await context.octokit.repos.getCommit(context.repo({ ref: sha }))
+  } = await context.octokit.rest.repos.getCommit(context.repo({ ref: sha }))
 
   if (!Array.isArray(config.commits)) return
 
